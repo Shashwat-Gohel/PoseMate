@@ -3,19 +3,23 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { colors, radii, spacing, typography } from '@/constants/theme';
 import * as Haptics from 'expo-haptics';
 import * as Sharing from 'expo-sharing';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { FFmpegKit } from 'ffmpeg-kit-react-native';
+import * as FileSystem from 'expo-file-system';
+import { cameraPresets, defaultCameraPreset } from '@/constants/cameraPresets';
 
 type PreviewMediaType = 'photo' | 'video';
 
 export default function PreviewScreen() {
-  const { capturedUri, referenceUri, mediaType: rawMediaType } = useLocalSearchParams<{
+  const { capturedUri, referenceUri, mediaType: rawMediaType, presetId } = useLocalSearchParams<{
     capturedUri?: string;
     referenceUri?: string;
     mediaType?: string;
+    presetId?: string;
   }>();
   const mediaType: PreviewMediaType | null =
     !rawMediaType ? 'photo' : rawMediaType === 'photo' || rawMediaType === 'video' ? rawMediaType : null;
@@ -25,14 +29,57 @@ export default function PreviewScreen() {
   const [error, setError] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+  const selectedPreset = cameraPresets.find((preset) => preset.id === presetId) ?? defaultCameraPreset;
+  const [processedUri, setProcessedUri] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState(isVideo && !!capturedUri && Platform.OS !== 'web');
 
-  const videoPlayer = useVideoPlayer(isVideo && capturedUri ? capturedUri : null, (player) => {
+  const escapeShellPath = (path: string) => `"${path.replace(/([\\"$`])/g, '\\$1')}"`;
+
+  const filterForPreset = (id: string) => {
+    switch (id) {
+      case 'leica-mono': return 'hue=s=0,eq=contrast=1.18:brightness=0.02';
+      case 'fuji-soft': return 'colorbalance=rs=.04:gs=.01:bs=-.02,eq=saturation=1.08:gamma=1.04';
+      case 'classic-digicam': return 'eq=contrast=1.12:saturation=1.08:gamma=0.96,colorbalance=bs=.04';
+      case 'polaroid-pop': return 'eq=contrast=1.04:saturation=1.24:brightness=0.03,colorbalance=rs=.05:gs=.02:bs=-.02';
+      case 'cinema-35': return 'colorbalance=rs=.08:gs=.01:bs=-.07,eq=contrast=1.1:saturation=1.08';
+      case 'golden-hour': return 'colorbalance=rs=.12:gs=.04:bs=-.08,eq=saturation=1.12:brightness=0.03';
+      case 'sunset': return 'colorbalance=rs=.16:gs=.02:bs=-.12,eq=contrast=1.12:saturation=1.16';
+      case 'blue-hour': return 'colorbalance=rs=-.08:gs=.01:bs=.16,eq=contrast=1.08:saturation=1.06';
+      case 'city-night': return 'colorbalance=rs=.03:gs=-.03:bs=.12,eq=contrast=1.22:brightness=-.02';
+      case 'beach-day': return 'colorbalance=rs=-.03:gs=.05:bs=.08,eq=brightness=0.06:saturation=1.08:gamma=1.06';
+      default: return 'null';
+    }
+  };
+
+  useEffect(() => {
+    if (!isVideo || !capturedUri || Platform.OS === 'web') return;
+    let cancelled = false;
+    const processVideo = async () => {
+      try {
+        const outputUri = `${FileSystem.cacheDirectory}posemate-${Date.now()}.mp4`;
+        const command = `-y -i ${escapeShellPath(capturedUri)} -vf ${escapeShellPath(filterForPreset(selectedPreset.id))} -c:v mpeg4 -q:v 3 -c:a copy ${escapeShellPath(outputUri)}`;
+        const session = await FFmpegKit.execute(command);
+        const returnCode = await session.getReturnCode();
+        if (!cancelled && returnCode?.isValueSuccess?.()) setProcessedUri(outputUri);
+      } catch {
+        // The original capture remains available if native processing fails.
+      } finally {
+        if (!cancelled) setIsProcessing(false);
+      }
+    };
+    void processVideo();
+    return () => { cancelled = true; };
+  }, [capturedUri, isVideo, selectedPreset.id]);
+
+  const exportUri = processedUri ?? capturedUri;
+
+  const videoPlayer = useVideoPlayer(isVideo && exportUri ? exportUri : null, (player) => {
     player.loop = false;
     player.muted = true;
   });
 
   const savePhoto = async () => {
-    if (!capturedUri || isSaving || saved) return;
+    if (!exportUri || isSaving || saved) return;
     setIsSaving(true);
     setError(null);
     try {
@@ -40,7 +87,7 @@ export default function PreviewScreen() {
         // On iOS Safari, <a download> does NOT save to Camera Roll.
         // Use Web Share API (navigator.share with a File) → iOS Share Sheet → "Save Image"
         try {
-          const response = await fetch(capturedUri);
+          const response = await fetch(exportUri!);
           const blob = await response.blob();
           const filename = `PoseMate_${Date.now()}.jpg`;
           const file = new File([blob], filename, { type: 'image/jpeg' });
@@ -63,7 +110,7 @@ export default function PreviewScreen() {
         }
         // Fallback: <a download> (works on desktop browsers, limited on mobile)
         const link = document.createElement('a');
-        link.href = capturedUri;
+        link.href = exportUri!;
         link.download = `PoseMate_${Date.now()}.jpg`;
         document.body.appendChild(link);
         link.click();
@@ -112,7 +159,7 @@ export default function PreviewScreen() {
         setError('Photo library access is needed to save this video. Please enable permission in Settings and try again.');
         return;
       }
-      const savedAsset = await MediaLibrary.createAssetAsync(capturedUri);
+      const savedAsset = await MediaLibrary.createAssetAsync(exportUri!);
       if (savedAsset) {
         setSaved(true);
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -136,12 +183,12 @@ export default function PreviewScreen() {
   };
 
   const sharePhoto = async () => {
-    if (!capturedUri || isSharing) return;
+    if (!exportUri || isSharing) return;
     setIsSharing(true);
     try {
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.share) {
         // Use Web Share API if supported by Safari / browser
-        const response = await fetch(capturedUri);
+        const response = await fetch(exportUri!);
         const blob = await response.blob();
         const file = new File([blob], `PoseMate_${Date.now()}.jpg`, { type: 'image/jpeg' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -158,8 +205,8 @@ export default function PreviewScreen() {
         setError('Sharing is not available on this device.');
         return;
       }
-      await Sharing.shareAsync(capturedUri, {
-        mimeType: 'image/jpeg',
+      await Sharing.shareAsync(exportUri!, {
+        mimeType: isVideo ? 'video/mp4' : 'image/jpeg',
         dialogTitle: 'Share your photo',
         UTI: 'public.jpeg',
       });
@@ -190,7 +237,7 @@ export default function PreviewScreen() {
           </Pressable>
           <View style={styles.navTitleCenter}>
             <Text style={styles.navTitle}>{isVideo ? 'Video Preview' : 'Photo Preview'}</Text>
-            <Text style={styles.navSubtitle}>{isVideo ? 'RECORDED VIDEO' : 'ORIGINAL CAPTURE'}</Text>
+          <Text style={styles.navSubtitle}>{isVideo ? (isProcessing ? 'APPLYING LOOK…' : `${selectedPreset.name.toUpperCase()} VIDEO`) : 'ORIGINAL CAPTURE'}</Text>
           </View>
           {!isVideo && referenceUri ? (
             <Pressable
@@ -270,9 +317,9 @@ export default function PreviewScreen() {
             <Text style={styles.shareButtonText}>Share</Text>
           </Pressable>
 
-          <Pressable accessibilityLabel="Save to Photos" style={({ pressed }) => [styles.saveButton, (isSaving || saved) && styles.disabled, pressed && styles.pressed]} onPress={savePhoto} disabled={isSaving || saved}>
-            {isSaving ? <ActivityIndicator size="small" color="#000000" /> : <Ionicons name={saved ? "checkmark" : "download-outline"} size={19} color="#000000" />}
-            <Text style={styles.saveButtonText}>{saved ? 'Saved' : 'Save Photo'}</Text>
+          <Pressable accessibilityLabel={isVideo ? 'Save filtered video to Photos' : 'Save photo to Photos'} style={({ pressed }) => [styles.saveButton, (isSaving || saved || isProcessing) && styles.disabled, pressed && styles.pressed]} onPress={handleSave} disabled={isSaving || saved || isProcessing}>
+            {isSaving || isProcessing ? <ActivityIndicator size="small" color="#000000" /> : <Ionicons name={saved ? "checkmark" : "download-outline"} size={19} color="#000000" />}
+            <Text style={styles.saveButtonText}>{saved ? 'Saved' : isVideo ? (isProcessing ? 'Processing…' : 'Save Video') : 'Save Photo'}</Text>
           </Pressable>
         </View>
       </View>

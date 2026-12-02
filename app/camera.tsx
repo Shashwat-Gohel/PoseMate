@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { colors, radii, spacing, typography } from '@/constants/theme';
 import * as Haptics from 'expo-haptics';
+import { cameraPresets, defaultCameraPreset, type CameraPreset } from '@/constants/cameraPresets';
 
 type CaptureMode = 'photo' | 'video';
 
@@ -44,7 +45,8 @@ export default function CameraScreen() {
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isAppActive, setIsAppActive] = useState(true);
   const [overlayError, setOverlayError] = useState(false);
-  const [activeMenu, setActiveMenu] = useState<'none' | 'arrange' | 'opacity'>('none');
+  const [activeMenu, setActiveMenu] = useState<'none' | 'arrange' | 'opacity' | 'presets'>('none');
+  const [activePreset, setActivePreset] = useState<CameraPreset>(defaultCameraPreset);
   const cameraRef = useRef<CameraView | null>(null);
   const sliderStart = useRef(overlayOpacity);
   const gestureStart = useRef({ x: 0, y: 0, scale: 1, rotation: 0, distance: 0, angle: 0 });
@@ -235,6 +237,7 @@ export default function CameraScreen() {
           capturedUri: result.uri,
           referenceUri: referenceUri ?? '',
           mediaType: 'video',
+          presetId: activePreset.id,
         },
       });
     } catch {
@@ -373,6 +376,9 @@ export default function CameraScreen() {
             </View>
           ) : null}
 
+          {/* Live look overlay. The selected look is visible while composing and recording. */}
+          <View pointerEvents="none" style={[styles.lookOverlay, { backgroundColor: activePreset.tint, opacity: activePreset.overlayOpacity }]} />
+
           {/* Reference Pose Overlay */}
           {referenceUri && !overlayError ? (
             <View pointerEvents="auto" style={styles.referenceOverlayContainer} {...gestureResponder.panHandlers}>
@@ -457,6 +463,13 @@ export default function CameraScreen() {
 
               {/* Camera Utilities (Timer, Flash, Flip) */}
               <View style={styles.topActionsGroup}>
+                <Pressable
+                  accessibilityLabel={`Video look: ${activePreset.name}`}
+                  style={({ pressed }) => [styles.glassIconButton, activeMenu === 'presets' && styles.glassIconButtonActive, pressed && styles.pressed]}
+                  onPress={() => setActiveMenu((current) => current === 'presets' ? 'none' : 'presets')}
+                >
+                  <Ionicons name="color-filter-outline" size={19} color={activeMenu === 'presets' ? colors.accent : '#FFFFFF'} />
+                </Pressable>
                 <Pressable
                   accessibilityLabel={timerSeconds === 0 ? 'Self-timer off' : `Self-timer ${timerSeconds}s`}
                   style={({ pressed }) => [styles.glassIconButton, timerSeconds > 0 && styles.glassIconButtonActive, pressed && styles.pressed]}
@@ -568,6 +581,38 @@ export default function CameraScreen() {
                 </View>
               </View>
             ) : null}
+
+            {activeMenu === 'presets' ? (
+              <View style={styles.presetPanel}>
+                <View style={styles.presetPanelHeader}>
+                  <View>
+                    <Text style={styles.presetTitle}>Live looks</Text>
+                    <Text style={styles.presetSubtitle}>Applied while you shoot</Text>
+                  </View>
+                  <Text style={styles.presetCount}>{cameraPresets.length} presets</Text>
+                </View>
+                <View style={styles.presetGrid}>
+                  {cameraPresets.map((preset) => (
+                    <Pressable
+                      key={preset.id}
+                      accessibilityLabel={`Use ${preset.name} preset`}
+                      onPress={() => {
+                        setActivePreset(preset);
+                        setActiveMenu('none');
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      }}
+                      style={[styles.presetCard, activePreset.id === preset.id && styles.presetCardActive]}
+                    >
+                      <View style={[styles.presetIcon, { backgroundColor: preset.tint }]}>
+                        <Ionicons name={preset.icon as keyof typeof Ionicons.glyphMap} size={17} color="#111111" />
+                      </View>
+                      <Text numberOfLines={1} style={styles.presetName}>{preset.name}</Text>
+                      <Text numberOfLines={1} style={styles.presetDescription}>{preset.description}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </View>
 
           {/* Bottom Floating Shutter Controls */}
@@ -664,6 +709,7 @@ const styles = StyleSheet.create({
     right: 12,
     zIndex: 30,
   },
+  lookOverlay: { ...StyleSheet.absoluteFill, zIndex: 3 },
   cameraTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -708,6 +754,24 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.15)',
     alignItems: 'center',
   },
+  presetPanel: {
+    marginTop: 10,
+    backgroundColor: 'rgba(28, 28, 30, 0.94)',
+    borderRadius: 20,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  presetPanelHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  presetTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  presetSubtitle: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  presetCount: { color: colors.accent, fontSize: 11, fontWeight: '700' },
+  presetGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  presetCard: { width: '18.4%', minWidth: 58, alignItems: 'center', paddingVertical: 7, borderRadius: 12, borderWidth: 1, borderColor: 'transparent' },
+  presetCardActive: { backgroundColor: colors.accentGlow, borderColor: colors.accent },
+  presetIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginBottom: 5 },
+  presetName: { color: '#FFFFFF', fontSize: 10, fontWeight: '700', textAlign: 'center' },
+  presetDescription: { color: colors.textMuted, fontSize: 8, textAlign: 'center', marginTop: 2 },
 
   glassIconButton: {
     width: 38,
