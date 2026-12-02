@@ -8,9 +8,18 @@ import { useLocalSearchParams } from 'expo-router';
 import { colors, radii, spacing, typography } from '@/constants/theme';
 import * as Haptics from 'expo-haptics';
 
+type CaptureMode = 'photo' | 'video';
+
+function formatDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export default function CameraScreen() {
   const { referenceUri } = useLocalSearchParams<{ referenceUri?: string }>();
   const [permission, requestPermission] = useCameraPermissions();
+  const [captureMode, setCaptureMode] = useState<CaptureMode>('photo');
   const [facing, setFacing] = useState<'front' | 'back'>('back');
   const [torchEnabled, setTorchEnabled] = useState(false);
   const [cameraZoom, setCameraZoom] = useState(0); // 0 (1x) to 1 (max zoom)
@@ -24,6 +33,10 @@ export default function CameraScreen() {
   const [rotationEnabled, setRotationEnabled] = useState(false);
   const [controlsExpanded, setControlsExpanded] = useState(true);
   const [isCapturing, setIsCapturing] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isStoppingRecording, setIsStoppingRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const [timerSeconds, setTimerSeconds] = useState<0 | 3 | 5 | 10>(0);
   const [timerCountdown, setTimerCountdown] = useState<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -35,15 +48,38 @@ export default function CameraScreen() {
   const cameraRef = useRef<CameraView | null>(null);
   const sliderStart = useRef(overlayOpacity);
   const gestureStart = useRef({ x: 0, y: 0, scale: 1, rotation: 0, distance: 0, angle: 0 });
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isRecordingRef = useRef(false);
+  const appBackgroundedRef = useRef(false);
+
+  const clearRecordingTimer = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  };
   const shutterFlashOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       const active = nextState === 'active';
       setIsAppActive(active);
-      if (!active) setIsCameraReady(false);
+      if (!active) {
+        setIsCameraReady(false);
+        if (isRecordingRef.current) {
+          appBackgroundedRef.current = true;
+          cameraRef.current?.stopRecording();
+        }
+      }
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      clearRecordingTimer();
+      if (isRecordingRef.current) {
+        appBackgroundedRef.current = true;
+        cameraRef.current?.stopRecording();
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -162,6 +198,60 @@ export default function CameraScreen() {
     }
   };
 
+  const startRecording = async () => {
+    if (!cameraRef.current || !isCameraReady || isRecordingRef.current || isStoppingRecording || isCapturing) return;
+    setRecordingError(null);
+    setCaptureError(null);
+    appBackgroundedRef.current = false;
+    isRecordingRef.current = true;
+    setIsRecording(true);
+    setRecordingSeconds(0);
+    clearRecordingTimer();
+    recordingTimerRef.current = setInterval(() => {
+      setRecordingSeconds((prev) => prev + 1);
+    }, 1000);
+
+    try {
+      const result = await cameraRef.current.recordAsync();
+      clearRecordingTimer();
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      setIsStoppingRecording(false);
+
+      if (appBackgroundedRef.current) {
+        setRecordingError('Recording stopped because the app moved to the background.');
+        return;
+      }
+
+      if (!result?.uri) {
+        setRecordingError('Recording did not produce a valid video file. Please try again.');
+        return;
+      }
+
+      setCapturedUri(result.uri);
+      router.push({
+        pathname: '/preview',
+        params: {
+          capturedUri: result.uri,
+          referenceUri: referenceUri ?? '',
+          mediaType: 'video',
+        },
+      });
+    } catch {
+      clearRecordingTimer();
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      setIsStoppingRecording(false);
+      setRecordingError('We could not record the video. Please try again.');
+    }
+  };
+
+  const stopRecording = () => {
+    if (!isRecordingRef.current || isStoppingRecording || !cameraRef.current) return;
+    setIsStoppingRecording(true);
+    cameraRef.current.stopRecording();
+  };
+
   const gestureResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponderCapture: (event) => !overlayLocked && event.nativeEvent.touches.length > 1,
     onMoveShouldSetPanResponderCapture: (event) => !overlayLocked && event.nativeEvent.touches.length > 1,
@@ -253,6 +343,8 @@ export default function CameraScreen() {
               key={facing}
               style={StyleSheet.absoluteFill}
               facing={facing}
+              mode={captureMode === 'video' ? 'video' : 'picture'}
+              mute={true}
               zoom={cameraZoom}
               enableTorch={torchEnabled}
               onCameraReady={() => setIsCameraReady(true)}
@@ -481,17 +573,63 @@ export default function CameraScreen() {
           {/* Bottom Floating Shutter Controls */}
           <View style={styles.bottomShutterDock}>
             {captureError ? <Text style={styles.captureErrorText}>{captureError}</Text> : null}
+          {recordingError ? <Text style={styles.captureErrorText}>{recordingError}</Text> : null}
+
+          {/* Photo / Video Mode Selector */}
+          <View style={styles.modeSelectorRow}>
+            <Pressable
+              accessibilityLabel="Photo mode"
+              accessibilityState={{ selected: captureMode === 'photo', disabled: isRecording || isStoppingRecording }}
+              disabled={isRecording || isStoppingRecording}
+              onPress={() => setCaptureMode('photo')}
+              style={[styles.modePill, captureMode === 'photo' && styles.modePillActive]}
+            >
+              <Text style={[styles.modePillText, captureMode === 'photo' && styles.modePillTextActive]}>PHOTO</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Video mode"
+              accessibilityState={{ selected: captureMode === 'video', disabled: isRecording || isStoppingRecording }}
+              disabled={isRecording || isStoppingRecording}
+              onPress={() => setCaptureMode('video')}
+              style={[styles.modePill, captureMode === 'video' && styles.modePillActive]}
+            >
+              <Text style={[styles.modePillText, captureMode === 'video' && styles.modePillTextActive]}>VIDEO</Text>
+            </Pressable>
+          </View>
 
             <Pressable
-              accessibilityLabel="Take Photo"
-              accessibilityState={{ busy: isCapturing }}
+              accessibilityLabel={
+                captureMode === 'photo'
+                  ? 'Take Photo'
+                  : isRecording
+                    ? 'Stop video recording'
+                    : 'Start video recording'
+              }
+              accessibilityState={{ busy: isCapturing || isStoppingRecording }}
               hitSlop={12}
-              onPress={capturePhoto}
-              disabled={!isCameraReady || isCapturing}
-              style={[styles.iosShutterOuterRing, (!isCameraReady || isCapturing) && styles.shutterDisabled]}
+              onPress={
+                captureMode === 'photo'
+                  ? capturePhoto
+                  : isRecording
+                    ? stopRecording
+                    : startRecording
+              }
+              disabled={!isCameraReady || isCapturing || isStoppingRecording}
+              style={[
+                styles.iosShutterOuterRing,
+                (!isCameraReady || isCapturing || isStoppingRecording) && styles.shutterDisabled,
+              ]}
             >
-              <View style={styles.iosShutterInnerButton}>
-                {isCapturing ? <ActivityIndicator color="#000000" size="small" /> : null}
+              <View
+                style={[
+                  styles.iosShutterInnerButton,
+                  captureMode === 'video' && styles.videoShutterInner,
+                  isRecording && styles.videoShutterRecording,
+                ]}
+              >
+                {isCapturing || isStoppingRecording ? (
+                  <ActivityIndicator color={captureMode === 'video' ? '#FFFFFF' : '#000000'} size="small" />
+                ) : null}
               </View>
             </Pressable>
           </View>
@@ -738,6 +876,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   shutterDisabled: { opacity: 0.3 },
+  recordingIndicator: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  recordingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.danger },
+  recordingTimeText: { color: colors.text, fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
+  modeSelectorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: spacing.sm,
+  },
+  modePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(44, 44, 46, 0.6)',
+  },
+  modePillActive: {
+    backgroundColor: colors.accentGlow,
+    borderWidth: 1,
+    borderColor: colors.accent,
+  },
+  modePillText: { color: colors.textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.8 },
+  modePillTextActive: { color: colors.accent },
+  videoShutterInner: { backgroundColor: colors.danger },
+  videoShutterRecording: { width: 28, height: 28, borderRadius: 6, backgroundColor: colors.danger },
 
   previewText: { color: colors.text, fontSize: 18, fontWeight: '700', marginTop: spacing.md },
   previewHint: { color: colors.textMuted, fontSize: 14, marginTop: spacing.xs, textAlign: 'center', maxWidth: 280 },

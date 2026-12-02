@@ -7,14 +7,29 @@ import { useState } from 'react';
 import { colors, radii, spacing, typography } from '@/constants/theme';
 import * as Haptics from 'expo-haptics';
 import * as Sharing from 'expo-sharing';
+import { VideoView, useVideoPlayer } from 'expo-video';
+
+type PreviewMediaType = 'photo' | 'video';
 
 export default function PreviewScreen() {
-  const { capturedUri, referenceUri } = useLocalSearchParams<{ capturedUri?: string; referenceUri?: string }>();
+  const { capturedUri, referenceUri, mediaType: rawMediaType } = useLocalSearchParams<{
+    capturedUri?: string;
+    referenceUri?: string;
+    mediaType?: string;
+  }>();
+  const mediaType: PreviewMediaType | null =
+    !rawMediaType ? 'photo' : rawMediaType === 'photo' || rawMediaType === 'video' ? rawMediaType : null;
+  const isVideo = mediaType === 'video';
   const [isSaving, setIsSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSharing, setIsSharing] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+
+  const videoPlayer = useVideoPlayer(isVideo && capturedUri ? capturedUri : null, (player) => {
+    player.loop = false;
+    player.muted = true;
+  });
 
   const savePhoto = async () => {
     if (!capturedUri || isSaving || saved) return;
@@ -83,6 +98,43 @@ export default function PreviewScreen() {
     }
   };
 
+  const saveVideo = async () => {
+    if (!capturedUri || isSaving || saved) return;
+    if (Platform.OS === 'web') {
+      setError('Saving videos directly to Photos is not supported on web. Use Share to download or export.');
+      return;
+    }
+    setIsSaving(true);
+    setError(null);
+    try {
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (!permission.granted) {
+        setError('Photo library access is needed to save this video. Please enable permission in Settings and try again.');
+        return;
+      }
+      const savedAsset = await MediaLibrary.createAssetAsync(capturedUri);
+      if (savedAsset) {
+        setSaved(true);
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } else {
+        setError('Could not save video to device library.');
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : null;
+      setError(message || 'We could not save the video. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSave = () => {
+    if (isVideo) {
+      void saveVideo();
+    } else {
+      void savePhoto();
+    }
+  };
+
   const sharePhoto = async () => {
     if (!capturedUri || isSharing) return;
     setIsSharing(true);
@@ -119,11 +171,11 @@ export default function PreviewScreen() {
     }
   };
 
-  if (!capturedUri) {
+  if (!capturedUri || !mediaType) {
     return (
       <SafeAreaView style={styles.centered}>
-        <Text style={styles.emptyTitle}>Photo unavailable</Text>
-        <Pressable style={styles.saveButton} onPress={() => router.replace('/')}><Text style={styles.saveButtonText}>Return to Camera</Text></Pressable>
+        <Text style={styles.emptyTitle}>{!mediaType ? 'Unsupported media type' : isVideo ? 'Video unavailable' : 'Photo unavailable'}</Text>
+        <Pressable accessibilityLabel="Return to Camera" style={styles.saveButton} onPress={() => router.replace('/')}><Text style={styles.saveButtonText}>Return to Camera</Text></Pressable>
       </SafeAreaView>
     );
   }
@@ -137,10 +189,10 @@ export default function PreviewScreen() {
             <Ionicons name="close" size={24} color="#FFFFFF" />
           </Pressable>
           <View style={styles.navTitleCenter}>
-            <Text style={styles.navTitle}>Photo Preview</Text>
-            <Text style={styles.navSubtitle}>ORIGINAL CAPTURE</Text>
+            <Text style={styles.navTitle}>{isVideo ? 'Video Preview' : 'Photo Preview'}</Text>
+            <Text style={styles.navSubtitle}>{isVideo ? 'RECORDED VIDEO' : 'ORIGINAL CAPTURE'}</Text>
           </View>
-          {referenceUri ? (
+          {!isVideo && referenceUri ? (
             <Pressable
               accessibilityLabel={compareMode ? 'Exit comparison mode' : 'Compare with reference'}
               style={({ pressed }) => [styles.compareToggleButton, compareMode && styles.compareToggleButtonActive, pressed && styles.pressed]}
@@ -153,8 +205,17 @@ export default function PreviewScreen() {
           )}
         </View>
 
-        {/* Photo Viewport — normal or compare mode */}
-        {compareMode && referenceUri ? (
+        {/* Media Viewport */}
+        {isVideo ? (
+          <View style={styles.photoViewport}>
+            <VideoView
+              player={videoPlayer}
+              style={styles.image}
+              nativeControls
+              contentFit="contain"
+            />
+          </View>
+        ) : compareMode && referenceUri ? (
           <View style={styles.compareContainer}>
             <View style={styles.compareHalf}>
               <Image source={{ uri: capturedUri }} style={styles.image} resizeMode="cover" />

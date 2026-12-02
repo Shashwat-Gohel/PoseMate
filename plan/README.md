@@ -19,3 +19,9 @@ All planning documents, phase specs, and step-by-step coding guides live here.
 |------|-------------|
 | [phase3.md](phase3.md) | Phase 3 feature specification (15 categories × 10 poses) |
 | [todo3.md](todo3.md) | Phase 3 step-by-step coding guide (9 tasks, push after each) |
+
+## Phase 4 — Videography Support
+| File | Description |
+|------|-------------|
+| [phase4.md](phase4.md) | Phase 4 feature specification for photo/video camera modes and video recording |
+| [todo4.md](todo4.md) | Phase 4 step-by-step implementation guide for the Antigravity/Gemini coding agent |
