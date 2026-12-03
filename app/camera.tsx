@@ -45,8 +45,10 @@ export default function CameraScreen() {
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isAppActive, setIsAppActive] = useState(true);
   const [overlayError, setOverlayError] = useState(false);
-  const [activeMenu, setActiveMenu] = useState<'none' | 'arrange' | 'opacity' | 'presets'>('none');
+  const [activeMenu, setActiveMenu] = useState<'none' | 'arrange' | 'opacity' | 'exposure' | 'focus' | 'presets'>('none');
   const [activePreset, setActivePreset] = useState<CameraPreset>(defaultCameraPreset);
+  const [exposureCompensation, setExposureCompensation] = useState(0);
+  const [focusMode, setFocusMode] = useState<'on' | 'off'>('on');
   const cameraRef = useRef<CameraView | null>(null);
   const sliderStart = useRef(overlayOpacity);
   const gestureStart = useRef({ x: 0, y: 0, scale: 1, rotation: 0, distance: 0, angle: 0 });
@@ -96,6 +98,12 @@ export default function CameraScreen() {
     setOverlayOpacity(nextOpacity);
   };
 
+  const updateExposureFromTouch = (locationX: number) => {
+    if (!sliderWidth) return;
+    const nextExposure = Math.min(1, Math.max(-1, (locationX / sliderWidth) * 2 - 1));
+    setExposureCompensation(Number(nextExposure.toFixed(2)));
+  };
+
   const opacityResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -105,6 +113,13 @@ export default function CameraScreen() {
     },
     onPanResponderMove: (event) => updateOpacityFromTouch(event.nativeEvent.locationX),
   }), [overlayOpacity, sliderWidth]);
+
+  const exposureResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: (event) => updateExposureFromTouch(event.nativeEvent.locationX),
+    onPanResponderMove: (event) => updateExposureFromTouch(event.nativeEvent.locationX),
+  }), [sliderWidth]);
 
   const resetOverlay = () => {
     setOverlayOpacity(0.55);
@@ -349,6 +364,7 @@ export default function CameraScreen() {
               mode={captureMode === 'video' ? 'video' : 'picture'}
               mute={true}
               zoom={cameraZoom}
+              autofocus={focusMode}
               enableTorch={torchEnabled}
               onCameraReady={() => setIsCameraReady(true)}
               onMountError={() => {
@@ -378,6 +394,13 @@ export default function CameraScreen() {
 
           {/* Live look overlay. The selected look is visible while composing and recording. */}
           <View pointerEvents="none" style={[styles.lookOverlay, { backgroundColor: activePreset.tint, opacity: activePreset.overlayOpacity }]} />
+          <View
+            pointerEvents="none"
+            style={[styles.exposureOverlay, {
+              backgroundColor: exposureCompensation >= 0 ? '#FFFFFF' : '#000000',
+              opacity: Math.abs(exposureCompensation) * 0.28,
+            }]}
+          />
 
           {/* Reference Pose Overlay */}
           {referenceUri && !overlayError ? (
@@ -469,6 +492,24 @@ export default function CameraScreen() {
                   onPress={() => setActiveMenu((current) => current === 'presets' ? 'none' : 'presets')}
                 >
                   <Ionicons name="color-filter-outline" size={19} color={activeMenu === 'presets' ? colors.accent : '#FFFFFF'} />
+                </Pressable>
+                <Pressable
+                  accessibilityLabel={`Exposure ${exposureCompensation > 0 ? 'plus' : exposureCompensation < 0 ? 'minus' : 'neutral'}`}
+                  style={({ pressed }) => [styles.glassIconButton, activeMenu === 'exposure' && styles.glassIconButtonActive, pressed && styles.pressed]}
+                  onPress={() => setActiveMenu((current) => current === 'exposure' ? 'none' : 'exposure')}
+                >
+                  <Ionicons name="sunny-outline" size={19} color={activeMenu === 'exposure' ? colors.accent : '#FFFFFF'} />
+                </Pressable>
+                <Pressable
+                  accessibilityLabel={focusMode === 'on' ? 'Continuous autofocus on' : 'Focus locked'}
+                  style={({ pressed }) => [styles.glassIconButton, activeMenu === 'focus' && styles.glassIconButtonActive, pressed && styles.pressed]}
+                  onPress={() => {
+                    const next = focusMode === 'on' ? 'off' : 'on';
+                    setFocusMode(next);
+                    setActiveMenu('focus');
+                  }}
+                >
+                  <Ionicons name={focusMode === 'on' ? 'scan-outline' : 'lock-closed-outline'} size={19} color={focusMode === 'on' ? '#FFFFFF' : colors.accent} />
                 </Pressable>
                 <Pressable
                   accessibilityLabel={timerSeconds === 0 ? 'Self-timer off' : `Self-timer ${timerSeconds}s`}
@@ -579,6 +620,28 @@ export default function CameraScreen() {
                   <View style={[styles.sliderFill, { width: `${overlayOpacity * 100}%` }]} />
                   <View style={[styles.sliderThumb, { left: `${overlayOpacity * 100}%` }]} />
                 </View>
+              </View>
+            ) : null}
+
+            {activeMenu === 'exposure' ? (
+              <View style={styles.submenuContainer}>
+                <View style={styles.sliderLabelRow}>
+                  <Text style={styles.sliderLabel}>Brightness</Text>
+                  <Text style={styles.sliderValue}>{exposureCompensation > 0 ? '+' : ''}{exposureCompensation.toFixed(1)}</Text>
+                </View>
+                <View onLayout={(e) => setSliderWidth(e.nativeEvent.layout.width)} style={styles.sliderTrack} {...exposureResponder.panHandlers}>
+                  <View style={[styles.sliderCenterMark, { left: '50%' }]} />
+                  <View style={[styles.sliderExposureFill, { left: exposureCompensation < 0 ? `${(exposureCompensation + 1) * 50}%` : '50%', width: `${Math.abs(exposureCompensation) * 50}%` }]} />
+                  <View style={[styles.sliderThumb, { left: `${(exposureCompensation + 1) * 50}%` }]} />
+                </View>
+              </View>
+            ) : null}
+
+            {activeMenu === 'focus' ? (
+              <View style={styles.focusPanel}>
+                <Ionicons name={focusMode === 'on' ? 'scan-outline' : 'lock-closed-outline'} size={18} color={colors.accent} />
+                <Text style={styles.focusPanelText}>{focusMode === 'on' ? 'Continuous autofocus' : 'Focus locked'}</Text>
+                <Text style={styles.focusPanelHint}>Tap the focus button to switch</Text>
               </View>
             ) : null}
 
@@ -710,6 +773,7 @@ const styles = StyleSheet.create({
     zIndex: 30,
   },
   lookOverlay: { ...StyleSheet.absoluteFill, zIndex: 3 },
+  exposureOverlay: { ...StyleSheet.absoluteFill, zIndex: 4 },
   cameraTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -919,6 +983,14 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 3,
   },
+  sliderLabelRow: { width: '90%', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  sliderLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  sliderValue: { color: colors.accent, fontSize: 12, fontWeight: '800' },
+  sliderCenterMark: { position: 'absolute', top: 5, bottom: 5, width: 2, marginLeft: -1, backgroundColor: 'rgba(255,255,255,0.5)', zIndex: 2 },
+  sliderExposureFill: { position: 'absolute', top: 0, bottom: 0, backgroundColor: colors.accent, opacity: 0.8 },
+  focusPanel: { marginTop: 10, backgroundColor: 'rgba(28, 28, 30, 0.88)', borderRadius: 20, paddingHorizontal: 16, paddingVertical: 12, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.15)', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  focusPanelText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  focusPanelHint: { color: colors.textMuted, fontSize: 10, marginLeft: 'auto' },
 
   // Apple Camera Shutter Ring
   iosShutterOuterRing: {
