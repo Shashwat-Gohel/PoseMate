@@ -45,10 +45,11 @@ export default function CameraScreen() {
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isAppActive, setIsAppActive] = useState(true);
   const [overlayError, setOverlayError] = useState(false);
-  const [activeMenu, setActiveMenu] = useState<'none' | 'arrange' | 'opacity' | 'exposure' | 'focus' | 'presets'>('none');
+  const [activeMenu, setActiveMenu] = useState<'none' | 'arrange' | 'opacity' | 'exposure' | 'presets'>('none');
   const [activePreset, setActivePreset] = useState<CameraPreset>(defaultCameraPreset);
   const [exposureCompensation, setExposureCompensation] = useState(0);
-  const [focusMode, setFocusMode] = useState<'on' | 'off'>('on');
+  const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
+  const focusHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cameraRef = useRef<CameraView | null>(null);
   const sliderStart = useRef(overlayOpacity);
   const gestureStart = useRef({ x: 0, y: 0, scale: 1, rotation: 0, distance: 0, angle: 0 });
@@ -89,8 +90,15 @@ export default function CameraScreen() {
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (focusHideTimer.current) clearTimeout(focusHideTimer.current);
     };
   }, []);
+
+  const focusAtPoint = (x: number, y: number) => {
+    setFocusPoint({ x, y });
+    if (focusHideTimer.current) clearTimeout(focusHideTimer.current);
+    focusHideTimer.current = setTimeout(() => setFocusPoint(null), 1200);
+  };
 
   const updateOpacityFromTouch = (locationX: number) => {
     if (!sliderWidth) return;
@@ -364,7 +372,8 @@ export default function CameraScreen() {
               mode={captureMode === 'video' ? 'video' : 'picture'}
               mute={true}
               zoom={cameraZoom}
-              autofocus={focusMode}
+              autofocus="on"
+              onTouchEnd={(event) => focusAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)}
               enableTorch={torchEnabled}
               onCameraReady={() => setIsCameraReady(true)}
               onMountError={() => {
@@ -401,6 +410,17 @@ export default function CameraScreen() {
               opacity: Math.abs(exposureCompensation) * 0.28,
             }]}
           />
+          {focusPoint ? (
+            <View
+              pointerEvents="none"
+              style={[styles.focusReticle, { left: focusPoint.x - 34, top: focusPoint.y - 34 }]}
+            >
+              <View style={styles.focusReticleCornerTopLeft} />
+              <View style={styles.focusReticleCornerTopRight} />
+              <View style={styles.focusReticleCornerBottomLeft} />
+              <View style={styles.focusReticleCornerBottomRight} />
+            </View>
+          ) : null}
 
           {/* Reference Pose Overlay */}
           {referenceUri && !overlayError ? (
@@ -499,17 +519,6 @@ export default function CameraScreen() {
                   onPress={() => setActiveMenu((current) => current === 'exposure' ? 'none' : 'exposure')}
                 >
                   <Ionicons name="sunny-outline" size={19} color={activeMenu === 'exposure' ? colors.accent : '#FFFFFF'} />
-                </Pressable>
-                <Pressable
-                  accessibilityLabel={focusMode === 'on' ? 'Continuous autofocus on' : 'Focus locked'}
-                  style={({ pressed }) => [styles.glassIconButton, activeMenu === 'focus' && styles.glassIconButtonActive, pressed && styles.pressed]}
-                  onPress={() => {
-                    const next = focusMode === 'on' ? 'off' : 'on';
-                    setFocusMode(next);
-                    setActiveMenu('focus');
-                  }}
-                >
-                  <Ionicons name={focusMode === 'on' ? 'scan-outline' : 'lock-closed-outline'} size={19} color={focusMode === 'on' ? '#FFFFFF' : colors.accent} />
                 </Pressable>
                 <Pressable
                   accessibilityLabel={timerSeconds === 0 ? 'Self-timer off' : `Self-timer ${timerSeconds}s`}
@@ -637,13 +646,6 @@ export default function CameraScreen() {
               </View>
             ) : null}
 
-            {activeMenu === 'focus' ? (
-              <View style={styles.focusPanel}>
-                <Ionicons name={focusMode === 'on' ? 'scan-outline' : 'lock-closed-outline'} size={18} color={colors.accent} />
-                <Text style={styles.focusPanelText}>{focusMode === 'on' ? 'Continuous autofocus' : 'Focus locked'}</Text>
-                <Text style={styles.focusPanelHint}>Tap the focus button to switch</Text>
-              </View>
-            ) : null}
 
             {activeMenu === 'presets' ? (
               <View style={styles.presetPanel}>
@@ -774,6 +776,11 @@ const styles = StyleSheet.create({
   },
   lookOverlay: { ...StyleSheet.absoluteFill, zIndex: 3 },
   exposureOverlay: { ...StyleSheet.absoluteFill, zIndex: 4 },
+  focusReticle: { position: 'absolute', width: 68, height: 68, zIndex: 20 },
+  focusReticleCornerTopLeft: { position: 'absolute', left: 0, top: 0, width: 18, height: 18, borderLeftWidth: 2, borderTopWidth: 2, borderColor: colors.accent },
+  focusReticleCornerTopRight: { position: 'absolute', right: 0, top: 0, width: 18, height: 18, borderRightWidth: 2, borderTopWidth: 2, borderColor: colors.accent },
+  focusReticleCornerBottomLeft: { position: 'absolute', left: 0, bottom: 0, width: 18, height: 18, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: colors.accent },
+  focusReticleCornerBottomRight: { position: 'absolute', right: 0, bottom: 0, width: 18, height: 18, borderRightWidth: 2, borderBottomWidth: 2, borderColor: colors.accent },
   cameraTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
