@@ -31,33 +31,19 @@ export default function PreviewScreen() {
   const [compareMode, setCompareMode] = useState(false);
   const selectedPreset = cameraPresets.find((preset) => preset.id === presetId) ?? defaultCameraPreset;
   const [processedUri, setProcessedUri] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(isVideo && !!capturedUri && Platform.OS !== 'web');
+  const [isProcessing, setIsProcessing] = useState(!!capturedUri && Platform.OS !== 'web');
 
   const escapeShellPath = (path: string) => `"${path.replace(/([\\"$`])/g, '\\$1')}"`;
 
-  const filterForPreset = (id: string) => {
-    switch (id) {
-      case 'leica-mono': return 'hue=s=0,eq=contrast=1.18:brightness=0.02';
-      case 'fuji-soft': return 'colorbalance=rs=.04:gs=.01:bs=-.02,eq=saturation=1.08:gamma=1.04';
-      case 'classic-digicam': return 'eq=contrast=1.12:saturation=1.08:gamma=0.96,colorbalance=bs=.04';
-      case 'polaroid-pop': return 'eq=contrast=1.04:saturation=1.24:brightness=0.03,colorbalance=rs=.05:gs=.02:bs=-.02';
-      case 'cinema-35': return 'colorbalance=rs=.08:gs=.01:bs=-.07,eq=contrast=1.1:saturation=1.08';
-      case 'golden-hour': return 'colorbalance=rs=.12:gs=.04:bs=-.08,eq=saturation=1.12:brightness=0.03';
-      case 'sunset': return 'colorbalance=rs=.16:gs=.02:bs=-.12,eq=contrast=1.12:saturation=1.16';
-      case 'blue-hour': return 'colorbalance=rs=-.08:gs=.01:bs=.16,eq=contrast=1.08:saturation=1.06';
-      case 'city-night': return 'colorbalance=rs=.03:gs=-.03:bs=.12,eq=contrast=1.22:brightness=-.02';
-      case 'beach-day': return 'colorbalance=rs=-.03:gs=.05:bs=.08,eq=brightness=0.06:saturation=1.08:gamma=1.06';
-      default: return 'null';
-    }
-  };
-
   useEffect(() => {
-    if (!isVideo || !capturedUri || Platform.OS === 'web') return;
+    if (!capturedUri || Platform.OS === 'web') return;
     let cancelled = false;
     const processVideo = async () => {
       try {
-        const outputUri = `${FileSystem.cacheDirectory}posemate-${Date.now()}.mp4`;
-        const command = `-y -i ${escapeShellPath(capturedUri)} -vf ${escapeShellPath(filterForPreset(selectedPreset.id))} -c:v mpeg4 -q:v 3 -c:a copy ${escapeShellPath(outputUri)}`;
+        const extension = isVideo ? 'mp4' : 'jpg';
+        const outputUri = `${FileSystem.cacheDirectory}posemate-${Date.now()}.${extension}`;
+        const codec = isVideo ? '-c:v mpeg4 -q:v 3 -c:a copy' : '-frames:v 1 -q:v 2';
+        const command = `-y -i ${escapeShellPath(capturedUri)} -vf ${escapeShellPath(selectedPreset.filter)} ${codec} ${escapeShellPath(outputUri)}`;
         const session = await FFmpegKit.execute(command);
         const returnCode = await session.getReturnCode();
         if (!cancelled && returnCode?.isValueSuccess?.()) setProcessedUri(outputUri);
