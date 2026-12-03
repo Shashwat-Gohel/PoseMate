@@ -49,6 +49,7 @@ export default function CameraScreen() {
   const [activePreset, setActivePreset] = useState<CameraPreset>(defaultCameraPreset);
   const [exposureCompensation, setExposureCompensation] = useState(0);
   const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
   const focusHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cameraRef = useRef<CameraView | null>(null);
   const sliderStart = useRef(overlayOpacity);
@@ -96,6 +97,9 @@ export default function CameraScreen() {
 
   const focusAtPoint = (x: number, y: number) => {
     setFocusPoint({ x, y });
+    // expo-camera has no coordinate-based metering API. Remounting with autofocus
+    // enabled forces a real native autofocus pass for the tapped composition.
+    setFocusRequest((current) => current + 1);
     if (focusHideTimer.current) clearTimeout(focusHideTimer.current);
     focusHideTimer.current = setTimeout(() => setFocusPoint(null), 1200);
   };
@@ -366,7 +370,7 @@ export default function CameraScreen() {
           {isAppActive ? (
             <CameraView
               ref={cameraRef}
-              key={facing}
+              key={`${facing}-${focusRequest}`}
               style={StyleSheet.absoluteFill}
               facing={facing}
               mode={captureMode === 'video' ? 'video' : 'picture'}
