@@ -373,7 +373,6 @@ export default function CameraScreen() {
               mute={true}
               zoom={cameraZoom}
               autofocus="on"
-              onTouchEnd={(event) => focusAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)}
               enableTorch={torchEnabled}
               onCameraReady={() => setIsCameraReady(true)}
               onMountError={() => {
@@ -386,6 +385,15 @@ export default function CameraScreen() {
               <Text style={styles.loadingLabel}>Camera Paused</Text>
             </View>
           )}
+
+          {/* Capture taps above the native camera surface for iPhone-style focus feedback. */}
+          {isAppActive ? (
+            <Pressable
+              accessibilityLabel="Tap to focus"
+              style={styles.focusTapLayer}
+              onPress={(event) => focusAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+            />
+          ) : null}
 
           {/* iOS 3x3 Composition Grid Reticle */}
           <View pointerEvents="none" style={styles.compositionGrid}>
@@ -776,6 +784,7 @@ const styles = StyleSheet.create({
   },
   lookOverlay: { ...StyleSheet.absoluteFill, zIndex: 3 },
   exposureOverlay: { ...StyleSheet.absoluteFill, zIndex: 4 },
+  focusTapLayer: { ...StyleSheet.absoluteFill },
   focusReticle: { position: 'absolute', width: 68, height: 68, zIndex: 20 },
   focusReticleCornerTopLeft: { position: 'absolute', left: 0, top: 0, width: 18, height: 18, borderLeftWidth: 2, borderTopWidth: 2, borderColor: colors.accent },
   focusReticleCornerTopRight: { position: 'absolute', right: 0, top: 0, width: 18, height: 18, borderRightWidth: 2, borderTopWidth: 2, borderColor: colors.accent },
