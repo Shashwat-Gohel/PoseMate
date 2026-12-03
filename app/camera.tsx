@@ -395,7 +395,19 @@ export default function CameraScreen() {
             <Pressable
               accessibilityLabel="Tap to focus"
               style={styles.focusTapLayer}
-              onPress={(event) => focusAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+              onPress={(event) => {
+                const native = event.nativeEvent as {
+                  locationX?: number;
+                  locationY?: number;
+                  offsetX?: number;
+                  offsetY?: number;
+                };
+                const x = native.locationX ?? native.offsetX;
+                const y = native.locationY ?? native.offsetY;
+                if (typeof x === 'number' && typeof y === 'number' && !Number.isNaN(x) && !Number.isNaN(y)) {
+                  focusAtPoint(x, y);
+                }
+              }}
             />
           ) : null}
 
