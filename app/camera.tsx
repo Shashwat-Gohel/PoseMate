@@ -347,6 +347,7 @@ export default function CameraScreen() {
               style={StyleSheet.absoluteFill}
               facing={facing}
               mode={captureMode === 'video' ? 'video' : 'picture'}
+              videoQuality="1080p"
               mute={true}
               zoom={cameraZoom}
               enableTorch={torchEnabled}
